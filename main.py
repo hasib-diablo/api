@@ -2673,7 +2673,8 @@ def run_engine():
     global loop, manager
     loop = asyncio.new_event_loop()
     asyncio.set_event_loop(loop)
-    manager = AccountManager(os.getenv("BOT_ACCOUNTS_FILE", "account.txt"))
+    accounts_path = os.getenv("BOT_ACCOUNTS_FILE", "").strip() or ("/etc/secrets/account.txt" if os.path.exists("/etc/secrets/account.txt") else "account.txt")
+    manager = AccountManager(accounts_path)
     loop.run_until_complete(manager.start_all())
     join_queue = os.getenv("DIABLO_JOIN_QUEUE_DIR", "").strip()
     if join_queue:
