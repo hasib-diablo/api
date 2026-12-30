@@ -2521,6 +2521,47 @@ class AccountManager:
         return {"success": success, "message": msg}
 
 
+async def _poll_join_requests(manager: AccountManager, queue_dir: str):
+    """Process dashboard join requests on the bot's existing asyncio loop."""
+    from pathlib import Path
+    folder = Path(queue_dir)
+    folder.mkdir(parents=True, exist_ok=True)
+    while True:
+        try:
+            for request_file in sorted(folder.glob("*.json")):
+                if request_file.name.endswith(".result.json"):
+                    continue
+                try:
+                    payload = json.loads(request_file.read_text(encoding="utf-8"))
+                    team_code = str(payload.get("team_code", "")).strip()
+                    request_id = str(payload.get("id", request_file.stem))
+                    if not team_code or not team_code.isalnum() or len(team_code) > 32:
+                        result = {"success": False, "message": "Invalid team code"}
+                    else:
+                        bot = await manager.get_available_bot()
+                        if bot is None:
+                            result = {"success": False, "message": "Bot is offline or busy"}
+                        else:
+                            ok, message = await bot.run_host_bot(team_code, stay_in_team=True)
+                            result = {"success": bool(ok), "message": str(message)}
+                    result_path = folder / (request_id + ".result.json")
+                    temp_path = folder / (request_id + ".result.tmp")
+                    temp_path.write_text(json.dumps(result), encoding="utf-8")
+                    os.replace(temp_path, result_path)
+                    request_file.unlink(missing_ok=True)
+                except FileNotFoundError:
+                    continue
+                except Exception as exc:
+                    print(f"[JOIN API] Request failed: {exc}")
+                    try:
+                        request_file.unlink(missing_ok=True)
+                    except OSError:
+                        pass
+        except Exception as exc:
+            print(f"[JOIN API] Queue poll error: {exc}")
+        await asyncio.sleep(0.25)
+
+
 # Engine entry point. The Flask web application lives in app.py.
 def run_engine():
     global loop, manager
@@ -2528,6 +2569,9 @@ def run_engine():
     asyncio.set_event_loop(loop)
     manager = AccountManager(os.getenv("BOT_ACCOUNTS_FILE", "bot.txt"))
     loop.run_until_complete(manager.start_all())
+    join_queue = os.getenv("DIABLO_JOIN_QUEUE_DIR", "").strip()
+    if join_queue:
+        loop.create_task(_poll_join_requests(manager, join_queue))
     try:
         loop.run_forever()
     except KeyboardInterrupt:
