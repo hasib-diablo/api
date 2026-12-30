@@ -2673,25 +2673,45 @@ def run_engine():
     global loop, manager
     loop = asyncio.new_event_loop()
     asyncio.set_event_loop(loop)
-    # Resolve Render Secret Files and common deployment paths reliably.
+    # Load credentials from Render Secret Files, a configured path, or
+    # ACCOUNT_FILE_CONTENT (multiline UID:PASSWORD entries).
     configured_path = os.getenv("BOT_ACCOUNTS_FILE", "").strip()
+    inline_content = os.getenv("ACCOUNT_FILE_CONTENT", "")
     candidates = []
     if configured_path:
         candidates.append(configured_path)
     candidates.extend([
         "/etc/secrets/account.txt",
+        "/etc/secrets/account",
         os.path.join(os.getcwd(), "account.txt"),
         "/app/account.txt",
     ])
     accounts_path = next((p for p in candidates if os.path.isfile(p)), None)
-    if accounts_path is None:
-        checked = ", ".join(dict.fromkeys(candidates))
-        print(f"[Manager] ERROR: account.txt not found. Checked: {checked}")
-        print("[Manager] On Render, add Secret File named account.txt; it must be mounted at /etc/secrets/account.txt.")
-        manager = AccountManager("/__diablo_account_file_missing__")
-    else:
+
+    if accounts_path:
         print(f"[Manager] Using account file: {accounts_path}")
         manager = AccountManager(accounts_path)
+    elif inline_content.strip():
+        fd, temporary_path = tempfile.mkstemp(prefix="diablo-accounts-", suffix=".txt")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as secret_file:
+                secret_file.write(inline_content)
+            try:
+                os.chmod(temporary_path, 0o600)
+            except OSError:
+                pass
+            print("[Manager] Loading accounts from ACCOUNT_FILE_CONTENT environment variable")
+            manager = AccountManager(temporary_path)
+        finally:
+            try:
+                os.unlink(temporary_path)
+            except OSError:
+                pass
+    else:
+        checked = ", ".join(dict.fromkeys(candidates))
+        print(f"[Manager] ERROR: account.txt not found. Checked: {checked}")
+        print("[Manager] Add a Render Secret File at /etc/secrets/account.txt, or set ACCOUNT_FILE_CONTENT.")
+        manager = AccountManager("/__diablo_account_file_missing__")
     loop.run_until_complete(manager.start_all())
     join_queue = os.getenv("DIABLO_JOIN_QUEUE_DIR", "").strip()
     if join_queue:
