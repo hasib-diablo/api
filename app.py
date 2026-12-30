@@ -200,6 +200,7 @@ def start_worker(uid, name, game_uid, password):
         con.commit()
     env = os.environ.copy()
     env["BOT_ACCOUNTS_FILE"] = str(account_file)
+    env["DIABLO_JOIN_QUEUE_DIR"] = str(folder / "join_queue")
     env["PYTHONUNBUFFERED"] = "1"
     with _lock:
         old = _workers.get(uid)
@@ -611,6 +612,48 @@ def admin_credit():
             con.commit()
         return jsonify(status="success", message="User deleted")
     return jsonify(status="error",message="Unsupported admin action"),400
+
+
+@app.get("/join")
+@login_required
+def join_team():
+    """Join a team using the already-running private bot worker."""
+    u = current_user()
+    team_code = str(request.args.get("tc", "")).strip()
+    if not team_code or len(team_code) > 32 or not team_code.isalnum():
+        return jsonify(status="error", message="Provide a valid team code with ?tc=TEAMCODE"), 400
+    rt = runtime_row(u["id"])
+    proc = _workers.get(u["id"])
+    if not proc or proc.poll() is not None or not rt["running"] or rt["expires_at"] <= int(time.time()):
+        return jsonify(status="error", message="Your bot is not running. Start it from the dashboard first."), 409
+
+    queue_dir = user_dir(u["id"]) / "join_queue"
+    queue_dir.mkdir(parents=True, exist_ok=True)
+    request_id = secrets.token_hex(12)
+    request_path = queue_dir / (request_id + ".json")
+    response_path = queue_dir / (request_id + ".result.json")
+    try:
+        temp_path = queue_dir / (request_id + ".tmp")
+        temp_path.write_text(json.dumps({"id": request_id, "team_code": team_code}), encoding="utf-8")
+        os.replace(temp_path, request_path)
+        deadline = time.monotonic() + 25
+        while time.monotonic() < deadline:
+            if response_path.is_file():
+                result = json.loads(response_path.read_text(encoding="utf-8"))
+                response_path.unlink(missing_ok=True)
+                request_path.unlink(missing_ok=True)
+                status_code = 200 if result.get("success") else 409
+                return jsonify(status="success" if result.get("success") else "error",
+                               message=result.get("message", "Join request completed")), status_code
+            if proc.poll() is not None:
+                break
+            time.sleep(0.2)
+    except Exception:
+        app.logger.exception("Team join request failed")
+    finally:
+        request_path.unlink(missing_ok=True)
+        response_path.unlink(missing_ok=True)
+    return jsonify(status="error", message="Join request timed out or the bot worker stopped."), 504
 
 
 @app.get("/health")
