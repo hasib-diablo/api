@@ -2431,24 +2431,24 @@ class BotInstance:
 
 #AccountManager
 class AccountManager:
-    def __init__(self, accounts_file: str = "bot.txt"):
+    def __init__(self, accounts_file: str = "account.txt"):
         self.bots: List[BotInstance] = []
         self._rr_index = 0  # round-robin index
         self.load_accounts(accounts_file)
 
     def load_accounts(self, filename: str):
-        """Load bot accounts from bot.txt.
+        """Load bot accounts from account.txt.
 
         Supported formats:
           UID:PASSWORD                 (one account per line)
           bot_uid=UID                  (single-account config)
           bot_password=PASSWORD
         Environment variables BOT_UID/BOT_PASSWORD take precedence over
-        the matching bot.txt key/value settings. Keep bot.txt private and
+        the matching account.txt key/value settings. Keep bot.txt private and
         out of public version control when it contains real credentials.
         """
         if not os.path.exists(filename):
-            print(f"[Manager] Account file not found: {filename}")
+            print(f"[Manager] Account file not found: {filename}; create account.txt with bot_uid= and bot_password=")
             return
 
         file_uid = ""
@@ -2673,7 +2673,7 @@ def run_engine():
     global loop, manager
     loop = asyncio.new_event_loop()
     asyncio.set_event_loop(loop)
-    manager = AccountManager(os.getenv("BOT_ACCOUNTS_FILE", "bot.txt"))
+    manager = AccountManager(os.getenv("BOT_ACCOUNTS_FILE", "account.txt"))
     loop.run_until_complete(manager.start_all())
     join_queue = os.getenv("DIABLO_JOIN_QUEUE_DIR", "").strip()
     if join_queue:
