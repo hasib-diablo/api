@@ -2562,7 +2562,36 @@ async def _poll_join_requests(manager: AccountManager, queue_dir: str):
         await asyncio.sleep(0.25)
 
 
-# Engine entry point. The Flask web application lives in app.py.
+# Lightweight HTTP server for platforms such as Render.
+# The bot engine continues to run in the main process and keeps its asyncio loop.
+web_app = Flask(__name__)
+
+@web_app.get("/")
+def web_health():
+    return jsonify({"status": "online", "service": "DIABLO TCP BOT"})
+
+@web_app.get("/health")
+def web_health_check():
+    return jsonify({"status": "ok"})
+
+
+def start_web_server():
+    port = int(os.environ.get("PORT", "25067"))
+    web_thread = threading.Thread(
+        target=lambda: web_app.run(
+            host="0.0.0.0",
+            port=port,
+            threaded=True,
+            use_reloader=False,
+        ),
+        name="diablo-web-server",
+        daemon=True,
+    )
+    web_thread.start()
+    print(f"[WEB] HTTP server listening on 0.0.0.0:{port}")
+
+
+# Engine entry point.
 def run_engine():
     global loop, manager
     loop = asyncio.new_event_loop()
@@ -2580,4 +2609,5 @@ def run_engine():
 
 
 if __name__ == "__main__":
+    start_web_server()
     run_engine()
