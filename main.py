@@ -2673,8 +2673,25 @@ def run_engine():
     global loop, manager
     loop = asyncio.new_event_loop()
     asyncio.set_event_loop(loop)
-    accounts_path = os.getenv("BOT_ACCOUNTS_FILE", "").strip() or ("/etc/secrets/account.txt" if os.path.exists("/etc/secrets/account.txt") else "account.txt")
-    manager = AccountManager(accounts_path)
+    # Resolve Render Secret Files and common deployment paths reliably.
+    configured_path = os.getenv("BOT_ACCOUNTS_FILE", "").strip()
+    candidates = []
+    if configured_path:
+        candidates.append(configured_path)
+    candidates.extend([
+        "/etc/secrets/account.txt",
+        os.path.join(os.getcwd(), "account.txt"),
+        "/app/account.txt",
+    ])
+    accounts_path = next((p for p in candidates if os.path.isfile(p)), None)
+    if accounts_path is None:
+        checked = ", ".join(dict.fromkeys(candidates))
+        print(f"[Manager] ERROR: account.txt not found. Checked: {checked}")
+        print("[Manager] On Render, add Secret File named account.txt; it must be mounted at /etc/secrets/account.txt.")
+        manager = AccountManager("/__diablo_account_file_missing__")
+    else:
+        print(f"[Manager] Using account file: {accounts_path}")
+        manager = AccountManager(accounts_path)
     loop.run_until_complete(manager.start_all())
     join_queue = os.getenv("DIABLO_JOIN_QUEUE_DIR", "").strip()
     if join_queue:
