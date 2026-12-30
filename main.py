@@ -2486,10 +2486,30 @@ class AccountManager:
         print(f"[Manager] Loaded {len(self.bots)} account(s) from {filename}")
 
     async def start_all(self):
-        tasks = [bot.start() for bot in self.bots]
-        results = await asyncio.gather(*tasks, return_exceptions=True)
-        online = sum(1 for b in self.bots if b.is_online)
-        print(f"[Manager] {online}/{len(self.bots)} bot online")
+        total = len(self.bots)
+        print(f"[Manager] Starting {total} account(s) concurrently...")
+        if total == 0:
+            print("[Manager] No accounts loaded. Add one UID:PASSWORD per line to account.txt.")
+            return
+
+        results = await asyncio.gather(
+            *(bot.start() for bot in self.bots),
+            return_exceptions=True,
+        )
+
+        for bot, result in zip(self.bots, results):
+            label = bot.uid[:8]
+            if isinstance(result, BaseException):
+                bot.is_online = False
+                print(f"[{label}] TCP connection failed: {result}")
+            elif bot.is_online:
+                # login_and_connect() also prints this immediately after TCP auth.
+                print(f"[{label}] Account ready — TCP connected ✅")
+            else:
+                print(f"[{label}] Account started but TCP is not connected.")
+
+        online = sum(1 for bot in self.bots if bot.is_online)
+        print(f"[Manager] TCP status: {online}/{total} account(s) connected.")
 
     async def get_available_bot(self) -> Optional[BotInstance]:
         n = len(self.bots)
