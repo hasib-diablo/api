@@ -2575,6 +2575,83 @@ def web_health_check():
     return jsonify({"status": "ok"})
 
 
+async def _web_join_team(team_code: str):
+    bot_manager = globals().get("manager")
+    if bot_manager is None:
+        return {"success": False, "message": "Bot manager is not ready"}
+    bot = await bot_manager.get_available_bot()
+    if bot is None:
+        status = bot_manager.status()
+        message = "No bots online" if status.get("online", 0) == 0 else "All bots are busy"
+        return {"success": False, "message": message}
+    ok, message = await bot.run_host_bot(team_code, stay_in_team=True)
+    return {"success": bool(ok), "message": str(message)}
+
+
+async def _web_leave_team():
+    bot_manager = globals().get("manager")
+    if bot_manager is None:
+        return {"success": False, "message": "Bot manager is not ready"}
+    targets = [
+        bot for bot in bot_manager.bots
+        if bot.is_online and (
+            getattr(bot, "busy", False)
+            or getattr(bot, "current_room_id", None) is not None
+            or getattr(bot, "current_squad_id", None) is not None
+        )
+    ]
+    if not targets:
+        return {"success": False, "message": "No bot is currently in a team"}
+    left = 0
+    errors = []
+    for bot in targets:
+        try:
+            await bot._stop_voice_session()
+            if bot.online_writer and not bot.online_writer.is_closing() and bot.pgen:
+                bot.online_writer.write(bot.pgen.leave_squad(bot.account_uid or 1))
+                await bot.online_writer.drain()
+            bot.busy = False
+            bot.current_room_id = None
+            bot.current_squad_id = None
+            bot.current_team_chat_id = None
+            left += 1
+        except Exception as exc:
+            errors.append(str(exc))
+    return {
+        "success": left > 0,
+        "message": f"Left team with {left} bot(s)" if left else ("; ".join(errors) or "Could not leave team")
+    }
+
+
+@web_app.get("/join")
+def web_join_team():
+    team_code = str(request.args.get("tc", "")).strip()
+    if not team_code or not team_code.isalnum() or len(team_code) > 32:
+        return jsonify(status="error", message="Provide a valid team code with ?tc=TEAMCODE"), 400
+    bot_loop = globals().get("loop")
+    if bot_loop is None or not bot_loop.is_running():
+        return jsonify(status="error", message="Bot engine is not ready"), 503
+    try:
+        result = asyncio.run_coroutine_threadsafe(_web_join_team(team_code), bot_loop).result(timeout=30)
+        return jsonify(status="success" if result["success"] else "error", message=result["message"]), 200 if result["success"] else 409
+    except Exception as exc:
+        print(f"[WEB JOIN] Request failed: {exc}")
+        return jsonify(status="error", message="Join request failed or timed out"), 504
+
+
+@web_app.route("/leave", methods=["GET", "POST"])
+def web_leave_team():
+    bot_loop = globals().get("loop")
+    if bot_loop is None or not bot_loop.is_running():
+        return jsonify(status="error", message="Bot engine is not ready"), 503
+    try:
+        result = asyncio.run_coroutine_threadsafe(_web_leave_team(), bot_loop).result(timeout=15)
+        return jsonify(status="success" if result["success"] else "error", message=result["message"]), 200 if result["success"] else 409
+    except Exception as exc:
+        print(f"[WEB LEAVE] Request failed: {exc}")
+        return jsonify(status="error", message="Leave request failed or timed out"), 504
+
+
 def start_web_server():
     port = int(os.environ.get("PORT", "25067"))
     web_thread = threading.Thread(
