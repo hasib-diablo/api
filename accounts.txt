@@ -1,0 +1,1 @@
+# Legacy account file retired. Use private bot.txt or Railway BOT_UID/BOT_PASSWORD variables.
